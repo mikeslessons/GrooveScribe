@@ -12,6 +12,13 @@ build step). A groove is encoded in the URL, rendered to sheet music as SVG
   (CORS on the `*-ogg.js` files).
 - No compile/bundle: source in `js/` is loaded directly as native ES modules
   (`<script type="module">`). Editing a file = refresh the page.
+- **Build (optional):** the site needs none (GitHub Pages serves the repository as it is), but `npm run build`
+  copies just the website's files into `dist/` for hosts that want a build command and an output folder (Mike's
+  request, for his web developer): the app's pages and asset folders plus `html_examples_and_tests/`, without the
+  tests, tools or source recordings. `npm run build:www` makes the same into `www/` for the Capacitor phone app,
+  without the examples. Both come from `scripts/build-www.mjs`; neither folder is committed. Nothing is minified or
+  changed: `dist/` serves exactly what the repository does (the e2e suite passes against it, except the two
+  "inside another site's frame" tests, whose host page is a test file).
 - **Windows:** setup is in `WINDOWS_SETUP.md`. The E2E snapshots are Linux-only
   (`*-chromium-linux.*`), so skip `npm run test:e2e` on Windows and never commit
   `*-win32.*` snapshots; everything else in the verify loop runs as normal.
@@ -20,8 +27,8 @@ build step). A groove is encoded in the URL, rendered to sheet music as SVG
 
 | Command                | Expectation                                                                                                                                                                                                                                                                                                                |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm test`             | Vitest unit suite — **887 pass**                                                                                                                                                                                                                                                                                           |
-| `npm run test:e2e`     | Playwright golden-master + UI flows — **266 pass**. Byte-identical SVG+MIDI snapshots; this is the real proof that a refactor changed nothing functional. Finishes in <5 min by design. The `playback.spec.js` timing tests can fail on a busy or audio-less machine (no notes heard); rerun them before blaming a change. |
+| `npm test`             | Vitest unit suite — **899 pass**                                                                                                                                                                                                                                                                                           |
+| `npm run test:e2e`     | Playwright golden-master + UI flows — **270 pass**. Byte-identical SVG+MIDI snapshots; this is the real proof that a refactor changed nothing functional. Finishes in <5 min by design. The `playback.spec.js` timing tests can fail on a busy or audio-less machine (no notes heard); rerun them before blaming a change. |
 | `npm run lint`         | ESLint — **0 errors** (~29 SonarJS _warnings_ are an accepted refactor backlog, not failures)                                                                                                                                                                                                                              |
 | `npm run typecheck`    | `tsc --noEmit` checkJs via JSDoc — ~220 known errors baseline; changes should be typecheck-**neutral**                                                                                                                                                                                                                     |
 | `npm run knip`         | no unused exports/files                                                                                                                                                                                                                                                                                                    |
@@ -80,7 +87,7 @@ Lou Montulli (`montulli`) owns the repository, reviews and merges.
   forwards it. A crop of one part (a dialog, the sidebar) still names the device it was taken on.
   `python3 scripts/label-png.py in.png out.png "Laptop"` adds the strip.
 - **Talking to him:** plain language, no jargon or code; say what he'll see or hear, and how to check it. Ask one clear
-  question when a choice is his. Finished screenshots or audio demos are welcome.
+  question when a choice is his. Don't warn him that work may take a while: he's happy to wait for it to be done right. Finished screenshots or audio demos are welcome.
 - **Drum recordings:** he uploads WAVs (often as `... - Side 1.wav`); they go in `soundfont/NewDrumSamples/<Kit> WAV/`
   under the names `build_kit.py` expects, and `python3 soundfont/NewDrumSamples/build_kit.py <kit> "<folder>"` rebuilds
   the kit. Level by loudness: keep a kit's normal stroke where it was (`GAIN_DB` per kit), keep the balance he
@@ -150,6 +157,34 @@ Pure / low-coupling core (extracted from the two big files, imported back):
   for 150ms (`addSubmenuHover`). Its Templates submenu (edit mode) calls `GrooveWriter.startBlankGroove(n)`: a blank
   groove of 1 / 2 / 4 / 8 / 12 / 16 measures keeping the time signature and subdivision (permutation mode off; the old
   groove's title and comment cleared, the author kept; undoable).
+- `bookPage.js` — the **Book page** builder (Mike's design, option A; in progress, built in steps): a hidden
+  keyboard shortcut, **Shift+B** (Mike's choice, so students never meet it; not in the menu or the help), opens `#bookPageModal` (page title, subtitle, 4, 6 or 8 staffs, one exercise each, and 1 or 2 bars a
+  line, where a new exercise starts; Start new page / Continue page), and `#bookBar` over the sheet music picks the exercise on screen (`.bookChip`, the current
+  one blue). Switching saves the exercise being left (its whole editor link, `location.search`) and loads the one
+  picked, or starts it blank (`startBlankGroove(page.bars)`, keeping the time signature and subdivision, so the page shares
+  them); the exercise number box gets its number. The page lives in `localStorage` (`gsBookPage`), so a reload keeps
+  it; Done hides the strip and keeps the page. **Page preview** (`#bookBarPreview`, step 2) shows the whole page
+  (`#bookPreview`, a letter-size `.bookSheet`; Esc or Back closes it; a tap on a line edits that exercise), each
+  exercise drawn by `createABCFromGrooveData(groove, 600, 2)`: its own title / comment / number left out, two
+  measures a line (the optional `measuresPerLine`; the embed player leaves it out), all at one width so the notes
+  are one size; unwritten ones show "Not written yet". Step 3, in the preview: **Print / PDF** prints the page drawn again as one letter-size
+  SVG (2550 x 3300, `pageSVG`, from the preview's own layout; unwritten exercises left out) from a hidden frame with
+  `@page {size: letter; margin: 0}`; **Download picture** saves that SVG as a PNG (Pablo); **Copy page link** copies
+  `?Book=` + `encodeBookPage(page)` (base64url of the page's JSON: title, subtitle, staffs, bars, every exercise's
+  link), which opens the whole page on any computer (read from `OPENING_SEARCH`, the address as it was before the
+  editor rewrote it; it is added to the book, see Books below).
+  The page's layout (Mike's picks from a sample PDF): US Letter, the title bold at the top left over the
+  subtitle in grey, both starting where the exercise numbers do (Mike; `placeNumbers` measures it), the staffs spread evenly down the page, every line one width whether 1 or 2 bars (halfway
+  between the two: 1-bar lines a little looser, 2-bar a little tighter, the notes one size), centred, each with its
+  number circled at its left, sized as on screen (the circle a little taller than the staff) and centred on it. Mike's logo mark (the dotted "M" from MikesLessons.com's icon, redrawn as 11 dots, `markSVG`) sits in black, centred, 0.45in from the bottom (`.bookMark`; in the preview, print and picture). He may send a high-res PNG of it to check the dots against. A QR code of the page link (mocked up top or bottom right, with the link squeezed by deflate to fit) was left out: Mike found it made the page busy. **Books** (Mike's pick, option B): the pages are kept together as a book (`gsBook` in `localStorage`:
+  its title, its pages in order, the one being worked on; a page saved before books, `gsBookPage`, becomes a book of one
+  page). The dialog has a Book title; **Start new page** adds a page at the end. Beside the preview, `#bookPages`
+  shows every page small (`pagePictures`: each page laid out on the sheet in turn and drawn by `pageSVG`, kept until it
+  changes), the current one outlined with up / down / Delete; a tap opens another page; **+ New page**; **Save book
+  file** (`<title>.gsbook`, JSON: `encodeBookFile`), **Open book file** and **Copy book link** (`?BookAll=`, the book
+  file's text squeezed by deflate-raw, `squeeze` / `unsqueeze`; a snapshot of the book when copied). **Export book
+  PDF** prints every page, in order, as one print (one letter page each). A page link (`?Book=`) adds its page to the
+  book (or opens it, if the book has it); a book file or link replaces the book (asking first if it differs). Each page's number in the book sits level with the logo on the outside corner (Mike's pick, option C; `PAGE_NUMBER_SIDE`, `.bookPageNum`): odd pages at the right, ending where the staffs end; even pages at the left, centred under the exercise numbers' circles (Mike; `placeNumbers` measures both). Moving a page renumbers it. `tests/bookPage.test.js`, `ui.spec.js` ("Book page").
 - `sidebarNav.js` — the time signature + subdivision sidebar (`#divisionSidebar`, edit mode; hidden at 900px wide or 500px tall and below;
   slim, 96px, each choice its fraction over a small label, so the notation gets the room; all CSS in `modern.css`):
   1/8, 1/8 triplets, 1/16 and 1/16 triplets are the big tiles; the rest (quints, septs,
@@ -305,7 +340,10 @@ Entry/support: `main.js` (index.html bootstrap, wires `window.myGrooveWriter` et
   `tests/groove_utils/metronome-gap-click.test.js` decodes the MIDI to check it. Not saved in links.
 - **A click on a note** adds a normal stroke on every row, the snare included (`onState` in `INSTRUMENTS`,
   groove_writer.js; Mike's choice, the snare used to start as an accent); accents and the other strokes are in the
-  note's menu. The starter groove's snares on 2 and 4 are still accents.
+  note's menu. A computer's double click on a snare note makes it an accent (Mike's choice: one click normal, another
+  off, a double click accent; `handledAsDoubleTap` takes the first click back, by `pointerType`, so a mouse on a touch
+  laptop counts; other rows' double clicks stay two clicks; touch devices' double tap still opens the menu). The
+  starter groove's snares on 2 and 4 are still accents.
 - **Muted rows** (a row label's Mute, per measure: `muteInstrument`, whose `unmute*Button` shows while its inline
   style is `display: inline-block`) end with a quiet grey speaker-off icon (`MUTE_ICON` in `viewHtml.js`, an inline SVG
   in the text colour; click to unmute), and the muted row's notes fade to 28% (`modern.css`, "Muted rows", by `:has`).
@@ -363,10 +401,14 @@ Entry/support: `main.js` (index.html bootstrap, wires `window.myGrooveWriter` et
   buttons: the metronome, the gear, a measure's remove button (`CLOSE_ICON`, viewHtml.js), the count screen's close
   and the clear buttons in Groove Info; the embed player has the same metronome and gear (equal heights). The bottom
   row's icons are thin outlines too, except Toms, which keeps its three dots (Mike's choice). Row label menus read in
-  sentence case without the row's name or a "cancel" (`NOTE_LABEL_MENUS`). The help and About pages (`info.css`)
+  sentence case without the row's name or a "cancel" (`NOTE_LABEL_MENUS`). The Stickings row's menu also fills a measure
+  with Doubles (RRLL) or Paradiddles (RLRR LRLL), repeating from the measure's start (`STICKING_PATTERNS`, Mike's request;
+  the menu says only "Doubles" and "Paradiddles": drummers know them). The help and About pages (`info.css`)
   use the app's near-black, cards, Montserrat and blue.
 - **The bottom action row** (`#bottomActionRow`, under the note grid) is evenly spaced: Toms, Stickings, Download,
-  Print, Share, then a dimmer Clear all (`.bottomActionDanger`), last, so it is hard to hit by accident.
+  Print, Share, then a dimmer Clear all (`.bottomActionDanger`), last, so it is hard to hit by accident. Clear all
+  (`clearAllNotes`) clears everything the sheet music shows: the notes, and the title, author, comment and exercise
+  number (Mike's choice; Templates keeps the author); Undo brings them back.
 - **Measures that don't fit side by side wrap** one under another in the note grid (`#musicalInput` is
   `white-space: normal`; each `.staff-container` is nowrap). Every measure reserves the add-measure button's width
   (`modern.css`, `.staff-container:not(:has(#addMeasureButton))::after`), so wrapped measures line up note for note,

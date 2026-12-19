@@ -1117,6 +1117,214 @@ test.describe('desktop', () => {
   });
 });
 
+test.describe('Book page', () => {
+  test('keeps pages together as a book: thumbnails, moving, one PDF of every page, a book link', async ({
+    page,
+    browser,
+  }) => {
+    page.on('dialog', (d) => d.accept());
+    const newPage = async (title) => {
+      await page.keyboard.press('Shift+B');
+      await page.fill('#bookTitle', 'Groove Essentials');
+      await page.fill('#bookPageTitle', title);
+      await page.click('#bookPageModal [data-count="4"]');
+      await page.click('#bookPageStart');
+      await page.click('#kick0');
+    };
+    await newPage('One');
+    await newPage('Two');
+    await page.click('#bookBarPreview');
+    await expect(page.locator('.bookThumbName')).toHaveText(['1. One', '2. Two']);
+    await expect(page.locator('.bookThumb.on')).toHaveAttribute('data-page', '1');
+    await expect(page.locator('.bookPagesTitle')).toHaveText('Groove Essentials');
+    // a tap on another page opens it
+    await page.click('.bookThumb[data-page="0"] img');
+    await expect(page.locator('.bookSheetTitle')).toHaveText('One');
+    // move it down
+    await page.click('.bookThumb.on [data-move="1"]');
+    await expect(page.locator('.bookThumbName')).toHaveText(['1. Two', '2. One']);
+    // its page number follows: page 2, an even page, has it at the left (outside corners, Mike's pick)
+    await expect(page.locator('.bookSheet .bookPageNum')).toHaveText('2');
+    await expect(page.locator('.bookSheet .bookPageNum')).toHaveClass(/left/);
+    await page.click('.bookThumb[data-page="0"] img');
+    await expect(page.locator('.bookSheet .bookPageNum')).toHaveText('1');
+    await expect(page.locator('.bookSheet .bookPageNum')).not.toHaveClass(/left/);
+    // every page in one print
+    await page.evaluate(() => {
+      window.print = () => {};
+    });
+    const framesBefore = page.frames().length;
+    await page.click('#bookPreviewBook');
+    await expect.poll(() => page.frames().length).toBeGreaterThan(framesBefore);
+    const frame = page.frames()[page.frames().length - 1];
+    await expect
+      .poll(async () => (await frame.content()).match(/<svg[^>]*width="2550"/g)?.length)
+      .toBe(2);
+    // the book link opens the whole book in a fresh browser
+    const code = await page.evaluate(() => window.bookLinkForTests());
+    const fresh = await browser.newContext();
+    const other = await fresh.newPage();
+    await other.goto('/index.html?BookAll=' + code);
+    await other.click('#bookBarPreview');
+    await expect(other.locator('.bookThumbName')).toHaveText(['1. Two', '2. One']);
+    await fresh.close();
+  });
+
+  test('writes numbered exercises one at a time, keeping each, and picks up after a reload', async ({
+    page,
+  }) => {
+    // not in the menu: only the shortcut opens it, and not while typing in a box
+    await expect(page.locator('#bookPageItem')).toHaveCount(0);
+    await page.click('#hamburgerButton');
+    await page.click('#grooveSetupItem');
+    await page.click('#tuneTitle');
+    await page.keyboard.press('Shift+B');
+    await expect(page.locator('#bookPageModal')).not.toHaveClass(/open/);
+    await page.click('#grooveSetupModalCancel');
+
+    const state = () =>
+      page.evaluate(() => {
+        const q = new URL(location.href).searchParams;
+        return {
+          on: document.querySelector('.bookChip.on')?.textContent,
+          exercise: q.get('Exercise'),
+          kick: q.get('K'),
+        };
+      });
+    await page.keyboard.press('Shift+B'); // the hidden shortcut
+    await page.fill('#bookPageTitle', 'Sixteenth-Note Grooves');
+    await page.click('#bookPageModal [data-count="6"]');
+    await expect(page.locator('#bookPageModal [data-bars="2"]')).toHaveClass(/on/); // 2 bars unless chosen
+    await page.click('#bookPageStart');
+    await expect(page.locator('#bookBar')).toBeVisible();
+    await expect(page.locator('#bookBarTitle')).toHaveText('Sixteenth-Note Grooves');
+    await expect(page.locator('.bookChip')).toHaveCount(6);
+    const blank = '|' + '-'.repeat(16) + '|' + '-'.repeat(16) + '|';
+    expect(await state()).toEqual({ on: '1', exercise: '1', kick: blank }); // a blank 2-bar exercise
+
+    await page.click('#kick0');
+    const first = (await state()).kick;
+    await page.click('.bookChip[data-exercise="2"]');
+    expect(await state()).toEqual({ on: '2', exercise: '2', kick: blank });
+    await page.click('#kick4');
+    const second = (await state()).kick;
+    await page.click('.bookChip[data-exercise="1"]');
+    expect(await state()).toEqual({ on: '1', exercise: '1', kick: first });
+
+    await page.reload();
+    await expect(page.locator('#bookBar')).toBeVisible();
+    await page.click('.bookChip[data-exercise="2"]');
+    expect(await state()).toEqual({ on: '2', exercise: '2', kick: second });
+
+    // Done hides the strip; the menu's Continue brings the page back where it was
+    await page.click('#bookBarDone');
+    await expect(page.locator('#bookBar')).toBeHidden();
+    await page.keyboard.press('Shift+B'); // the hidden shortcut
+    await expect(page.locator('#bookPageTitle')).toHaveValue('Sixteenth-Note Grooves');
+    await page.click('#bookPageContinue');
+    expect(await state()).toEqual({ on: '2', exercise: '2', kick: second });
+
+    // the page preview: every staff, the written ones drawn, all one width; a tap on a line edits it
+    await page.click('#bookBarPreview');
+    await expect(page.locator('#bookPreview')).toBeVisible();
+    await expect(page.locator('.bookSheetTitle')).toHaveText('Sixteenth-Note Grooves');
+    await expect(page.locator('.bookLine')).toHaveCount(6);
+    // Mike's logo mark, centred at the bottom of the page
+    await expect(page.locator('.bookSheet .bookMark circle')).toHaveCount(11);
+    await expect(page.locator('.bookLine svg')).toHaveCount(2);
+    await expect(page.locator('.bookEmpty')).toHaveCount(4);
+    const widths = await page
+      .locator('.bookLineMusic')
+      .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+    expect(new Set(widths).size).toBe(1);
+    // the page as one picture, and as a link that opens it anywhere
+    const [picture] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('#bookPreviewPicture'),
+    ]);
+    expect(picture.suggestedFilename()).toBe('Sixteenth-Note Grooves.png');
+    const link = await page.evaluate(
+      () => location.origin + location.pathname + '?Book=' + window.bookPageLinkForTests()
+    );
+    const other = await page.context().browser().newContext();
+    const fresh = await other.newPage();
+    await fresh.goto(link);
+    await expect(fresh.locator('#bookBarTitle')).toHaveText('Sixteenth-Note Grooves');
+    await expect(fresh.locator('.bookChip')).toHaveCount(6);
+    expect(new URL(fresh.url()).searchParams.get('K')).toBe(first);
+    await other.close();
+
+    await page.click('.bookLine[data-exercise="1"]');
+    await expect(page.locator('#bookPreview')).toBeHidden();
+    expect(await state()).toEqual({ on: '1', exercise: '1', kick: first });
+
+    // 1 bar a line: the next new exercise starts 1 bar long; and a page of 4 staffs
+    await page.keyboard.press('Shift+B'); // the hidden shortcut
+    await page.click('#bookPageModal [data-bars="1"]');
+    await page.click('#bookPageModal [data-count="4"]');
+    await page.click('#bookPageContinue');
+    await expect(page.locator('.bookChip')).toHaveCount(4);
+    await page.click('.bookChip[data-exercise="3"]');
+    expect(new URL(page.url()).searchParams.get('Measures')).toBe('1');
+  });
+});
+
+test.describe('snare clicks', () => {
+  test('a click is a normal stroke, another turns it off, a double click is an accent (Mike)', async ({
+    page,
+  }) => {
+    await page.goto(
+      '/index.html?TimeSig=4/4&Div=16&Tempo=80&Measures=1&H=|----------------|&S=|----------------|&K=|----------------|'
+    );
+    await page.waitForSelector('#snare4');
+    const snareAt4 = async () => new URL(page.url()).searchParams.get('S').slice(5, 6);
+    await page.click('#snare4');
+    await expect.poll(snareAt4).toBe('o');
+    await page.waitForTimeout(400); // not a double click
+    await page.click('#snare4');
+    await expect.poll(snareAt4).toBe('-');
+    await page.waitForTimeout(400);
+    await page.dblclick('#snare4');
+    await expect.poll(snareAt4).toBe('O');
+    await page.waitForTimeout(400);
+    await page.click('#snare4');
+    await expect.poll(snareAt4).toBe('-');
+  });
+});
+
+test.describe('Clear all', () => {
+  test('clears the notes and the title, author, comment and exercise number; Undo brings them back', async ({
+    page,
+  }) => {
+    await page.goto(
+      '/index.html?TimeSig=4/4&Div=16&Title=Trading%20Fills&Author=Mike&Comments=Test%20Groove&Exercise=3' +
+        '&Measures=1&H=|x-x-x-x-x-x-x-x-|&S=|----O-------O---|&K=|o-------o-------|'
+    );
+    const fields = () =>
+      page.evaluate(() =>
+        ['tuneTitle', 'tuneAuthor', 'tuneComments', 'tuneExercise'].map(
+          (id) => /** @type {HTMLInputElement} */ (document.getElementById(id)).value
+        )
+      );
+    const svgText = () => page.locator('#svgTarget').innerText();
+    expect(await fields()).toEqual(['Trading Fills', 'Mike', 'Test Groove', '3']);
+    await expect(page.locator('#svgTarget')).toContainText('Trading Fills');
+
+    await page.evaluate(() => window.myGrooveWriter.clearAllNotes());
+    expect(await fields()).toEqual(['', '', '', '']);
+    const params = new URL(page.url()).searchParams;
+    for (const key of ['Title', 'Author', 'Comments', 'Exercise'])
+      expect(params.get(key) || '').toBe('');
+    expect(params.get('S')).toBe('|' + '-'.repeat(16) + '|');
+    expect(await svgText()).not.toContain('Trading Fills');
+    expect(await svgText()).not.toContain('Test Groove');
+
+    await page.evaluate(() => window.myGrooveWriter.undoCommand());
+    expect(await fields()).toEqual(['Trading Fills', 'Mike', 'Test Groove', '3']);
+    expect(new URL(page.url()).searchParams.get('S')).toBe('|----O-------O---|');
+  });
+});
+
 test.describe('two measures on one line', () => {
   // every subdivision keeps a 2-bar groove on one line of sheet music (Mike's choice: 32nds, septuplets and
   // Mixed Division used to give each measure its own line)
